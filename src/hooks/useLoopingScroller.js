@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 
 /**
  * The pages repeat, with a full loop before and after the real ones, so a
@@ -18,6 +18,8 @@ export function useLoopingScroller(pages) {
   const indexRef = useRef(start)
   const restingRef = useRef(start)
   const stripLeadsRef = useRef(false)
+  // True while an arrow, key or tile press is animating towards indexRef.
+  const movingRef = useRef(false)
   const [page, setPage] = useState(1)
   const [centered, setCentered] = useState(start)
 
@@ -99,15 +101,20 @@ export function useLoopingScroller(pages) {
       }
 
       stripLeadsRef.current = true
+      movingRef.current = false
       if (!step) return
       const index = strip.scrollLeft / step
       copyCarousel(index)
       remember(index)
+      // The title follows the strip while it is being scrolled.
+      const pageNumber = canonicalIndex(Math.round(index), lead, pageCount) - lead
+      setPage((current) => (current === pageNumber ? current : pageNumber))
     }
 
     function finish(fromStrip) {
       if (fromStrip !== stripLeadsRef.current) return
       stripLeadsRef.current = false
+      movingRef.current = false
 
       const width = carousel.clientWidth
       if (!width) return
@@ -161,42 +168,76 @@ export function useLoopingScroller(pages) {
     }
   }, [pageCount, lead])
 
-  function go(direction) {
-    const carousel = scrollerRef.current
-    stripLeadsRef.current = false
-    const strip = stripRef.current
-    if (strip) strip.style.scrollSnapType = "none"
+  const moveTo = useCallback(
+    (next) => {
+      const carousel = scrollerRef.current
+      const strip = stripRef.current
+      stripLeadsRef.current = false
+      if (strip) strip.style.scrollSnapType = "none"
 
-    const width = carousel.clientWidth
-    let index = width ? Math.round(carousel.scrollLeft / width) : indexRef.current
-    const canonical = canonicalIndex(index, lead, pageCount)
-    if (width && canonical !== index) {
-      carousel.scrollLeft = width * canonical
-      index = canonical
+      const canonical = canonicalIndex(next, lead, pageCount)
+      const section = carousel.children[next]
+      if (section) section.scrollTop = 0
+      const twin = carousel.children[canonical]
+      if (twin && canonical !== next) twin.scrollTop = 0
+
+      indexRef.current = next
+      movingRef.current = true
+      setPage(canonical - lead)
+
+      const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      carousel.scrollTo({
+        left: carousel.clientWidth * next,
+        behavior: reduceMotion ? "auto" : "smooth",
+      })
+    },
+    [lead, pageCount],
+  )
+
+  const go = useCallback(
+    (direction) => {
+      const carousel = scrollerRef.current
+      const width = carousel.clientWidth
+      const last = pageCount * 3 + 1
+
+      // Presses made while a move is still animating add up: each one starts
+      // from the previous target, not from wherever the scroll has got to.
+      if (movingRef.current && width) {
+        let next = indexRef.current + direction
+        if (next < 0 || next > last) {
+          // Out of repeated pages: step back one whole loop, which looks the same.
+          const shift = next < 0 ? pageCount : -pageCount
+          carousel.scrollLeft += shift * width
+          next += shift
+        }
+        moveTo(next)
+        return
+      }
+
+      let index = width ? Math.round(carousel.scrollLeft / width) : indexRef.current
+      const canonical = canonicalIndex(index, lead, pageCount)
+      if (width && canonical !== index) {
+        carousel.scrollLeft = width * canonical
+        index = canonical
+      }
+
+      moveTo(index + direction)
+    },
+    [lead, pageCount, moveTo],
+  )
+
+  useEffect(() => {
+    function onKey(event) {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+      event.preventDefault()
+      go(event.key === "ArrowRight" ? 1 : -1)
     }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [go])
 
-    moveTo(index + direction)
-  }
-
-  function moveTo(next) {
-    const carousel = scrollerRef.current
-    const canonical = canonicalIndex(next, lead, pageCount)
-    const section = carousel.children[next]
-    if (section) section.scrollTop = 0
-    const twin = carousel.children[canonical]
-    if (twin && canonical !== next) twin.scrollTop = 0
-
-    indexRef.current = next
-    setPage(canonical - lead)
-
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    carousel.scrollTo({
-      left: carousel.clientWidth * next,
-      behavior: reduceMotion ? "auto" : "smooth",
-    })
-  }
-
-  return { stack, scrollerRef, stripRef, page, centered, go }
+  return { stack, scrollerRef, stripRef, page, centered, go, goTo: moveTo }
 }
 
 function buildStack(pages, lead) {
