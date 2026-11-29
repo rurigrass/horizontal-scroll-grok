@@ -1,4 +1,4 @@
-export function PageButtons({ items, stripRef, centered }) {
+export function PageButtons({ items, stripRef, centered, onSelect }) {
   return (
     <div
       ref={stripRef}
@@ -6,16 +6,21 @@ export function PageButtons({ items, stripRef, centered }) {
     >
       {items.map((item, index) => (
         <div key={item.key} className="w-16 shrink-0 snap-center snap-always px-1">
-          <div
+          <button
+            type="button"
+            tabIndex={-1}
             aria-hidden={item.clone || undefined}
-            className={`grid aspect-square place-items-center rounded-xl border text-sm font-medium text-stone-800 ${
+            aria-label={`Go to page ${item.number}`}
+            aria-current={index === centered || undefined}
+            onClick={() => onSelect(index)}
+            className={`grid aspect-square w-full cursor-pointer place-items-center rounded-xl border text-sm font-medium text-stone-800 ${
               index === centered
                 ? "border-stone-800 bg-white"
                 : "border-stone-300 bg-white/70"
             }`}
           >
             {item.number}
-          </div>
+          </button>
         </div>
       ))}
     </div>
